@@ -4,7 +4,7 @@ A small Node.js microservices demo built to show three things clearly:
 
 1. **Service-to-service communication**: synchronous REST calls between services
 2. **Transaction tracing**: one trace across all services in Jaeger, plus trace ids in every log line
-3. **Resiliency**: timeout, retry with backoff, circuit breaker, stale-cache fallback, and a chaos switch to break things on purpose
+3. **Resiliency**: timeout, retry with backoff, circuit breaker, and stale-cache fallback, demonstrated by stopping or pausing price-service
 
 ```
  browser ──► stock-facade :3000 ──► volume-service :3001 ──► price-service :3002
@@ -16,9 +16,9 @@ A small Node.js microservices demo built to show three things clearly:
 
 | Service | Port | What it does | "Database" |
 |---|---|---|---|
-| **stock-facade** | 3000 | Serves the web page. Its `/api/*` routes call volume-service (and price-service's chaos switch for the demo). | none |
+| **stock-facade** | 3000 | Serves the web page. Its `/api/*` routes call volume-service. | none |
 | **volume-service** | 3001 | `GET /stocks?symbols=AAPL,MSFT`: reads company info and volume, makes **one batched call** to price-service, merges and returns. | `data/stocks.txt`, `price-cache.txt` |
-| **price-service** | 3002 | `GET /prices?symbols=...`: returns prices with a ±1% jitter so they move. `POST /chaos` injects latency/errors. | `data/prices.txt` |
+| **price-service** | 3002 | `GET /prices?symbols=...`: returns prices with a ±1% jitter so they move. | `data/prices.txt` |
 
 Each service owns its own text file. Files are pipe-delimited with a header row; `#` lines are comments. Edit them freely: they are re-read on every request.
 
@@ -39,9 +39,11 @@ Requires Node 20+.
 
 ```bash
 npm install
-docker compose up -d jaeger   # optional, for traces
-npm run dev                   # starts all three services with prefixed logs
+docker compose up -d jaeger
+npm run dev
 ```
+
+`docker compose up -d jaeger` is optional and gives you traces. `npm run dev` starts all three services with prefixed logs.
 
 No Jaeger? Run `OTEL_SDK_DISABLED=true npm run dev` to turn tracing off.
 
@@ -57,25 +59,35 @@ Unit tests for the retry logic and the text-file DB, plus an end-to-end test tha
 
 Once the services are running (`docker compose up --build` or `npm run dev`), you can hit them directly:
 
+Full data through volume-service (it calls price-service):
+
 ```bash
-# full data through volume-service (it calls price-service)
 curl "localhost:3001/stocks?symbols=AAPL,MSFT,GOOGL"
+```
 
-# prices only
+Prices only:
+
+```bash
 curl "localhost:3002/prices?symbols=AAPL,MSFT"
+```
 
-# chaos on price-service
-curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"delayMs":1500}'   # slow
-curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"errorRate":0.5}'  # flaky
-curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"down":true}'      # down
-curl -X DELETE localhost:3002/chaos                                                         # heal
+Take price-service down, or freeze it so calls hang, and bring it back:
 
-# circuit breaker state and health
+```bash
+docker compose stop price-service
+docker compose start price-service
+docker compose pause price-service
+docker compose unpause price-service
+```
+
+Circuit breaker state and health:
+
+```bash
 curl localhost:3001/circuit
 curl localhost:3001/health
 ```
 
-Try setting price-service to down and calling `/stocks` a few times. You'll see prices marked `stale: true`, and `/circuit` will show the breaker `OPEN`. Heal it, wait about 10 seconds, and the breaker closes again.
+Try stopping price-service and calling `/stocks` a few times. You'll see prices marked `stale: true`, and `/circuit` will show the breaker `OPEN`. Start it again, wait about 10 seconds, and the breaker closes again.
 
 ## Demo script
 
@@ -93,20 +105,19 @@ stock-facade      GET /api/stocks
 
 `IBM` has volume but no price row, so its price shows `—`. `XYZ` is unknown and listed under "Unknown symbols".
 
-**2. Flaky price-service.** Click **Flaky (50%)**. Most requests still show live prices, because volume-service retries failed calls (exponential backoff with jitter). In Jaeger you'll see several `price-service GET /prices` spans in one trace, with `chaos.error` and `price.retry` events. Logs show `retrying price-service`.
+**2. price-service down.** Run `docker compose stop price-service`. Calls to it now fail. volume-service retries them (exponential backoff with jitter), then serves **cached prices**: rows turn yellow and are marked `stale`. Logs show `retrying price-service` and `serving cached prices (fallback)`. After a few failures the circuit **opens** (`circuit: OPEN`): volume-service stops calling price-service at all and answers straight from the cache. In Jaeger, traces taken while the circuit is open contain **no** price-service spans.
 
-**3. Slow price-service.** Click **Slow (1.5s)**. Each attempt is cut off after 800 ms. After the retries run out, volume-service serves **cached prices**: rows turn yellow and are marked `stale`. After a few failures the circuit **opens** (`circuit: OPEN`) and responses become instant, because volume-service no longer waits on price-service at all. In Jaeger, traces taken while the circuit is open contain **no** price-service spans.
+**3. Recovery.** Run `docker compose start price-service`. Within about 10 s the breaker goes `HALF_OPEN`, sends one trial request, and on success goes back to `CLOSED`. Prices are live again.
 
-**4. price-service down.** Click **Down** (or `docker compose stop price-service`). Same as above: stale data, circuit open, UI still works.
+**4. Slow price-service.** Run `docker compose pause price-service`. The container is frozen, so connections hang instead of failing. Each attempt is cut off after 800 ms, so a request takes about 2.5 s (3 attempts plus backoff) before falling back to the cache. In Jaeger you'll see three CLIENT spans that each stop at 800 ms, with `price.retry` events. Once the circuit opens, responses are instant again. Run `docker compose unpause price-service` to recover.
 
-**5. Recovery.** Click **Heal** (or `docker compose start price-service`). Within about 10 s the breaker goes `HALF_OPEN`, sends one trial request, and on success goes back to `CLOSED`. Prices are live again.
-
-You can also drive the chaos switch from the command line (see [Try it with curl](#try-it-with-curl)).
+The same commands are listed under [Try it with curl](#try-it-with-curl).
 
 **Following a request through the logs.** Every log line is JSON with `trace_id`. Copy one from the UI's trace link (or the `x-trace-id` response header) and run:
 
 ```bash
-docker compose logs | grep <trace_id>
+T=PASTE_TRACE_ID_HERE
+docker compose logs | grep "$T"
 ```
 
 You'll see the same request logged by all three services.
@@ -151,10 +162,87 @@ Browser → stock-facade :3000  /api/stocks
 - **Async messaging** with Kafka or RabbitMQ: price-service would publish price updates, and volume-service would keep its own copy, so a read never depends on price-service being up.
 
 ### Transaction tracing
-- `shared/tracing.js` starts the OpenTelemetry Node SDK with HTTP-server and fetch (undici) instrumentation, exporting to Jaeger over OTLP/HTTP. It is loaded first in each service's `src/index.js`.
-- The W3C `traceparent` header is added to outgoing calls and read from incoming ones automatically. That header is what links spans from different services into one trace.
-- volume-service and price-service add span **events** (`price.attempt`, `price.retry`, `price.fallback`, `chaos.delay`, `chaos.error`) and attributes (`stock.price.source`, `stock.circuit.state`) so resiliency behaviour is visible inside the trace.
-- `shared/logger.js` (pino) adds `trace_id` and `span_id` to every log line. Responses carry an `x-trace-id` header, and the UI links straight to the trace in Jaeger.
+
+**Trace vs span**
+
+- A **trace** is one user request end to end. It has one **trace ID**, shared by every service the request touches.
+- A **span** is one timed **operation** inside that trace, with its own **span ID** and a parent span. A span belongs to an operation, not to a service, so one service can create several spans:
+  - a **SERVER** span for each request it receives (this is the `span_id` you see in the logs)
+  - a **CLIENT** span for each call it makes to another service
+  - one more CLIENT span for **each retry**
+- So a normal request through this app has about 5 spans:
+
+```
+stock-facade    SERVER  GET /api/stocks
+└ stock-facade  CLIENT  GET → volume-service
+  └ volume-service SERVER  GET /stocks
+    └ volume-service CLIENT  GET → price-service    (one per attempt when retrying)
+      └ price-service SERVER  GET /prices
+```
+
+**How the trace ID crosses services: W3C `traceparent`**
+
+Every outgoing call carries a header like `traceparent: 00-<trace id>-<parent span id>-01`. The receiving service reads it and continues the same trace instead of starting a new one. That header is the whole trick behind distributed tracing.
+
+**How it's wired**
+
+- `shared/tracing.js` loads **first** in every service, before Express, and starts the OpenTelemetry `NodeSDK` with:
+  - `HttpInstrumentation`: a SERVER span per incoming request, and reads `traceparent`. It skips `/health` and static files.
+  - `UndiciInstrumentation`: a CLIENT span per outgoing `fetch`, and injects `traceparent`.
+  - `OTLPTraceExporter`: sends spans to Jaeger on port 4318.
+  - The business logic has no tracing code in it. That is what auto-instrumentation means.
+- Custom data on spans makes behaviour searchable in Jaeger:
+  - attributes `stock.price.source` (`live` or `cache`) and `stock.circuit.state` on volume-service's span
+  - events `price.attempt`, `price.retry` and `price.fallback`
+- `shared/logger.js` uses a pino `mixin()` to add `trace_id` and `span_id` from the active span to **every log line** in every service, for example `{"service":"volume-service","trace_id":"4bf92f…","msg":"circuit OPEN"}`.
+- `shared/middleware.js` returns the trace ID in an **`x-trace-id`** response header. The UI uses it to link each request to Jaeger.
+
+**Try it**
+
+Make a request and note the `x-trace-id` header:
+
+```bash
+curl -i "localhost:3001/stocks?symbols=AAPL"
+```
+
+Put that ID in a variable, then find the request in the logs of every service:
+
+```bash
+T=PASTE_TRACE_ID_HERE
+docker compose logs | grep "$T"
+```
+
+Then open `http://localhost:16686/trace/<trace-id>` in Jaeger to see the full span tree, including CLIENT spans and retries, which the logs don't show.
+
+**Observation table from the logs**
+
+With `T` still set, this builds a per-service table for that trace from the `request` log lines (needs `jq`):
+
+```bash
+docker compose logs --no-log-prefix | grep "$T" | grep '"msg":"request"' \
+  | jq -r '[.service, .trace_id, .span_id, .method+" "+.path, (.time-.ms), .time, .ms, .status] | @tsv' \
+  | sort -t$'\t' -k5n \
+  | column -t -s$'\t' -N SERVICE,TRACE,SPAN,REQUEST,START,END,MS,STATUS
+```
+
+A real example (first request after restarting the containers):
+
+| Service | Span ID | Parent | Request | Start | End | Duration | Status |
+|---|---|---|---|---|---|---|---|
+| stock-facade | 38ccdf04f40921b7 | (root) | GET /api/stocks?symbols=AAPL | …803 | …880 | 77 ms | 200 |
+| volume-service | 8cc9bda155d7fe5a | stock-facade | GET /stocks?symbols=AAPL | …839 | …874 | 35 ms | 200 |
+| price-service | 08e605af8d9a3e1d | volume-service | GET /prices?symbols=AAPL | …865 | …867 | 2 ms | 200 |
+
+All rows share trace ID `3dea1fad331d8383215e653e2200b2ac`. Start is end time minus duration. The logs don't record the parent span; Jaeger does.
+
+**Reading the timings**
+
+- price-service did only **2 ms** of work, so it isn't the bottleneck.
+- volume-service took **35 ms**, but only 2 ms of that was waiting on price-service. The rest was its own work before the call: reading `stocks.txt` and opening a new connection.
+- stock-facade took **77 ms**, and about 36 ms passed before volume-service even received the request: TCP connection setup and first-call warm-up.
+- That's a **cold start**: freshly started containers, no keep-alive connections yet, code paths not yet compiled. Repeat the request and totals drop to a few milliseconds. In Jaeger these gaps show up as empty space between the bars.
+
+**In production** you'd also add a sampling rate (instead of tracing 100% of requests), an OpenTelemetry Collector between the services and the backend, and ship logs to Loki or ELK so Grafana can jump from a log line to its trace.
 
 ### Resiliency (volume-service → price-service)
 Implemented in `services/volume-service/src/priceClient.js`, in layers:

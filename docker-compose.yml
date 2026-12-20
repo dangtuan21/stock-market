@@ -46,7 +46,6 @@ services:
       OTEL_SERVICE_NAME: stock-facade
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       VOLUME_SERVICE_URL: http://volume-service:3001
-      PRICE_SERVICE_URL: http://price-service:3002
       JAEGER_UI_URL: http://localhost:16686
     ports: ["3000:3000"]
     healthcheck:

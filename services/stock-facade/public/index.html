@@ -36,21 +36,8 @@
     </section>
 
     <section class="card">
-      <h2>Resiliency lab</h2>
-      <p class="muted">Break price-service on purpose and watch volume-service retry, open its circuit breaker and fall back to cached prices.</p>
-      <div class="chaos">
-        <label>Delay (ms) <input type="number" id="delayMs" value="0" min="0" step="100" /></label>
-        <label>Error rate (0–1) <input type="number" id="errorRate" value="0" min="0" max="1" step="0.1" /></label>
-        <label class="inline"><input type="checkbox" id="down" /> price-service down</label>
-        <button id="applyChaos" type="button">Apply</button>
-        <button id="clearChaos" type="button" class="secondary">Heal</button>
-      </div>
-      <div class="presets">
-        Presets:
-        <button type="button" data-preset='{"delayMs":1500,"errorRate":0,"down":false}' class="secondary">Slow (1.5s)</button>
-        <button type="button" data-preset='{"delayMs":0,"errorRate":0.5,"down":false}' class="secondary">Flaky (50%)</button>
-        <button type="button" data-preset='{"delayMs":0,"errorRate":0,"down":true}' class="secondary">Down</button>
-      </div>
+      <h2>Circuit breaker</h2>
+      <p class="muted">volume-service's breaker around its calls to price-service. Stop price-service (<code>docker compose stop price-service</code>) with auto-refresh on, and watch prices turn stale and the circuit open. Start it again and the circuit closes.</p>
       <pre id="circuit" class="circuit"></pre>
     </section>
   </main>

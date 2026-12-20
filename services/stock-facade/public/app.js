@@ -72,26 +72,11 @@ function renderRows(stocks) {
 
 async function loadCircuit() {
   try {
-    const [circuit, chaos] = await Promise.all([
-      fetch('/api/circuit').then((r) => r.json()),
-      fetch('/api/chaos').then((r) => r.json()),
-    ]);
-    $('circuit').textContent = `volume-service circuit: ${JSON.stringify(circuit, null, 2)}\nprice-service chaos:    ${JSON.stringify(chaos)}`;
+    const circuit = await fetch('/api/circuit').then((r) => r.json());
+    $('circuit').textContent = JSON.stringify(circuit, null, 2);
   } catch (err) {
-    $('circuit').textContent = `could not load status: ${err.message}`;
+    $('circuit').textContent = `could not load circuit status: ${err.message}`;
   }
-}
-
-async function setChaos(settings) {
-  await fetch('/api/chaos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings) });
-  syncChaosInputs(settings);
-  loadCircuit();
-}
-
-function syncChaosInputs({ delayMs = 0, errorRate = 0, down = false }) {
-  $('delayMs').value = delayMs;
-  $('errorRate').value = errorRate;
-  $('down').checked = down;
 }
 
 $('search').addEventListener('submit', (e) => {
@@ -103,20 +88,6 @@ $('auto').addEventListener('change', (e) => {
   clearInterval(timer);
   timer = e.target.checked ? setInterval(loadStocks, 2000) : null;
 });
-
-$('applyChaos').addEventListener('click', () =>
-  setChaos({ delayMs: Number($('delayMs').value), errorRate: Number($('errorRate').value), down: $('down').checked }),
-);
-
-$('clearChaos').addEventListener('click', async () => {
-  await fetch('/api/chaos', { method: 'DELETE' });
-  syncChaosInputs({});
-  loadCircuit();
-});
-
-document.querySelectorAll('[data-preset]').forEach((btn) =>
-  btn.addEventListener('click', () => setChaos(JSON.parse(btn.dataset.preset))),
-);
 
 fetch('/api/config')
   .then((r) => r.json())

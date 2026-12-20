@@ -20,7 +20,7 @@ if (process.env.OTEL_SDK_DISABLED !== 'true') {
   const { HttpInstrumentation } = require('@opentelemetry/instrumentation-http');
   const { UndiciInstrumentation } = require('@opentelemetry/instrumentation-undici');
 
-  const TRACED_PATHS = /^\/(api|stocks|prices|chaos|circuit)/; // skip /health and static files
+  const TRACED_PATHS = /^\/(api|stocks|prices|circuit)/; // skip /health and static files
 
   const sdk = new NodeSDK({
     traceExporter: new OTLPTraceExporter(),

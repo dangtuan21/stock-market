@@ -12,24 +12,44 @@ const price = require('../services/price-service/src/app');
 const volume = require('../services/volume-service/src/app');
 const facade = require('../services/stock-facade/src/app');
 
-const listen = (app) =>
+const express = require('express');
+const { sleep } = require('@stock-market/shared');
+
+const listen = (app, port = 0) =>
   new Promise((resolve) => {
-    const server = app.listen(0, () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` }));
+    const server = app.listen(port, () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` }));
+  });
+
+const stop = (server) =>
+  new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
   });
 
 test('end to end: UI -> volume -> price, then failure handling', async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sm-'));
+  // The real price-service app, behind a test-only switch that can make it
+  // slow or return errors. Stopping the server simulates it being down.
   const p = price.createApp();
-  const ps = await listen(p.app);
+  let mode = 'ok';
+  const priceApp = express();
+  priceApp.use(async (req, res, next) => {
+    if (mode === 'error') return res.status(503).json({ error: 'unavailable' });
+    if (mode === 'slow') await sleep(1000);
+    next();
+  });
+  priceApp.use(p.app);
+  let ps = await listen(priceApp);
+  const pricePort = ps.server.address().port;
   const v = await volume.createApp({
     priceServiceUrl: ps.url,
     cacheFile: path.join(tmp, 'cache.txt'),
     priceClientOptions: { timeoutMs: 200, retries: 1, baseDelayMs: 5, resetTimeoutMs: 300, volumeThreshold: 2 },
   });
   const vs = await listen(v.app);
-  const ui = facade.createApp({ volumeServiceUrl: vs.url, priceServiceUrl: ps.url });
+  const ui = facade.createApp({ volumeServiceUrl: vs.url });
   const us = await listen(ui.app);
-  t.after(() => [ps, vs, us].forEach((s) => s.server.close()));
+  t.after(() => [ps, vs, us].forEach((s) => stop(s.server)));
 
   const get = async (q) => (await fetch(`${us.url}/api/stocks?symbols=${q}`)).json();
 
@@ -46,8 +66,8 @@ test('end to end: UI -> volume -> price, then failure handling', async (t) => {
     assert.deepStrictEqual(body.missing, ['NOPE']);
   });
 
-  await t.test('price-service down: fallback to stale cache, breaker opens', async () => {
-    p.chaos.down = true;
+  await t.test('price-service stopped: fallback to stale cache, breaker opens', async () => {
+    await stop(ps.server);
     const first = await get('AAPL');
     assert.strictEqual(first.meta.priceSource, 'cache');
     assert.strictEqual(first.stocks[0].stale, true);
@@ -59,10 +79,18 @@ test('end to end: UI -> volume -> price, then failure handling', async (t) => {
     assert.strictEqual(circuit.state, 'OPEN');
   });
 
+  await t.test('price-service returning 5xx is retried, then falls back', async () => {
+    ps = await listen(priceApp, pricePort);
+    mode = 'error';
+    await sleep(350); // let the breaker go half-open
+    const body = await get('MSFT');
+    assert.strictEqual(body.meta.priceSource, 'cache');
+    assert.match(body.meta.priceError, /503/);
+  });
+
   await t.test('slow price-service times out and falls back', async () => {
-    p.chaos.down = false;
-    p.chaos.delayMs = 1000;
-    await new Promise((r) => setTimeout(r, 350)); // let the breaker go half-open
+    mode = 'slow';
+    await sleep(350);
     const started = Date.now();
     const body = await get('MSFT');
     assert.strictEqual(body.meta.priceSource, 'cache');
@@ -70,8 +98,8 @@ test('end to end: UI -> volume -> price, then failure handling', async (t) => {
   });
 
   await t.test('recovery closes the circuit', async () => {
-    p.chaos.delayMs = 0;
-    await new Promise((r) => setTimeout(r, 350));
+    mode = 'ok';
+    await sleep(350);
     const body = await get('MSFT');
     assert.strictEqual(body.meta.priceSource, 'live');
     assert.strictEqual(v.prices.state(), 'CLOSED');
