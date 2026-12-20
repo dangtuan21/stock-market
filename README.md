@@ -53,6 +53,30 @@ npm test
 
 Unit tests for the retry logic and the text-file DB, plus an end-to-end test that starts all three services in-process and checks the happy path, fallback, the breaker opening on failures and on timeouts, and recovery.
 
+## Try it with curl
+
+Once the services are running (`docker compose up --build` or `npm run dev`), you can hit them directly:
+
+```bash
+# full data through volume-service (it calls price-service)
+curl "localhost:3001/stocks?symbols=AAPL,MSFT,GOOGL"
+
+# prices only
+curl "localhost:3002/prices?symbols=AAPL,MSFT"
+
+# chaos on price-service
+curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"delayMs":1500}'   # slow
+curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"errorRate":0.5}'  # flaky
+curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"down":true}'      # down
+curl -X DELETE localhost:3002/chaos                                                         # heal
+
+# circuit breaker state and health
+curl localhost:3001/circuit
+curl localhost:3001/health
+```
+
+Try setting price-service to down and calling `/stocks` a few times. You'll see prices marked `stale: true`, and `/circuit` will show the breaker `OPEN`. Heal it, wait about 10 seconds, and the breaker closes again.
+
 ## Demo script
 
 Open http://localhost:3000 and Jaeger side by side. Tick **auto-refresh every 2s** so requests keep flowing.
@@ -77,15 +101,7 @@ stock-view      GET /api/stocks
 
 **5. Recovery.** Click **Heal** (or `docker compose start price-service`). Within about 10 s the breaker goes `HALF_OPEN`, sends one trial request, and on success goes back to `CLOSED`. Prices are live again.
 
-You can drive the chaos switch from the command line too:
-
-```bash
-curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"delayMs":1500}'
-curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"errorRate":0.5}'
-curl -X POST localhost:3002/chaos -H 'content-type: application/json' -d '{"down":true}'
-curl -X DELETE localhost:3002/chaos          # heal
-curl localhost:3001/circuit                  # breaker state and counters
-```
+You can also drive the chaos switch from the command line (see [Try it with curl](#try-it-with-curl)).
 
 **Following a request through the logs.** Every log line is JSON with `trace_id`. Copy one from the UI's trace link (or the `x-trace-id` response header) and run:
 
@@ -97,10 +113,42 @@ You'll see the same request logged by all three services.
 
 ## How it works
 
-### Service-to-service communication
-- Plain HTTP/JSON with `fetch`, wrapped in `shared/httpClient.js` (adds a hard timeout and turns non-2xx into errors).
-- volume-service sends **one batched request** for all symbols instead of one per symbol.
-- Service URLs come from environment variables (`PRICE_SERVICE_URL`, `VOLUME_SERVICE_URL`), so the same code runs locally and in Compose.
+### Service-to-service communication: synchronous REST
+
+**The flow**
+
+```
+Browser → stock-view :3000  /api/stocks
+        → volume-service :3001  GET /stocks?symbols=AAPL,MSFT
+            1. reads stocks.txt (name, sector, volume)
+            2. → price-service :3002  GET /prices?symbols=AAPL,MSFT
+            3. merges price into each stock
+        ← one JSON response back up the chain
+```
+
+"Synchronous" means volume-service waits for price-service to reply before it answers. The caller is blocked for the whole chain.
+
+**In the code**
+
+- `shared/httpClient.js` has `requestJson(url, { timeoutMs })`. It's a thin wrapper around Node's built-in `fetch` that adds three things:
+  - a hard timeout using `AbortSignal.timeout`, 800 ms by default
+  - an `HttpError` for any non-2xx response, so callers can tell a 4xx from a 5xx
+  - JSON parsing
+- `services/volume-service/src/priceClient.js` builds the URL and calls `requestJson` for the whole list at once. That's one batched call, not one call per stock, which avoids the "N+1 calls" problem.
+- `services/volume-service/src/app.js` (`/stocks`) merges the results by symbol and reports any unknown symbols under `missing`.
+- **Service addresses** come from environment variables, for example `PRICE_SERVICE_URL=http://price-service:3002`. In Compose, Docker DNS resolves the service name, which is basic service discovery.
+- **Tracing hooks in automatically.** OpenTelemetry adds a `traceparent` header to every outgoing `fetch`. That header is what links the three services into one trace (see [Transaction tracing](#transaction-tracing)).
+
+**Trade-offs of synchronous REST**
+
+- ✅ Simple, easy to debug with curl, and you get the answer right away.
+- ❌ Temporal coupling: if price-service is slow or down, volume-service suffers too. That's exactly why the timeouts, retries and circuit breaker exist (see [Resiliency](#resiliency-volume-service--price-service)).
+- ❌ Latency adds up along the chain.
+
+**The production alternatives**
+
+- **gRPC** gives typed contracts and is faster.
+- **Async messaging** with Kafka or RabbitMQ: price-service would publish price updates, and volume-service would keep its own copy, so a read never depends on price-service being up.
 
 ### Transaction tracing
 - `shared/tracing.js` starts the OpenTelemetry Node SDK with HTTP-server and fetch (undici) instrumentation, exporting to Jaeger over OTLP/HTTP. It is loaded first in each service's `src/index.js`.
