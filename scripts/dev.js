@@ -9,7 +9,7 @@ const path = require('node:path');
 const services = [
   { name: 'price-service', color: 35 },
   { name: 'volume-service', color: 36 },
-  { name: 'stock-view', color: 33 },
+  { name: 'stock-facade', color: 33 },
 ];
 
 const children = services.map(({ name, color }) => {

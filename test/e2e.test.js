@@ -1,5 +1,5 @@
 'use strict';
-// Runs price-service, volume-service and stock-view in-process on random ports
+// Runs price-service, volume-service and stock-facade in-process on random ports
 // and checks the happy path plus the resiliency behaviour.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -10,7 +10,7 @@ const fs = require('node:fs/promises');
 process.env.LOG_LEVEL = 'silent';
 const price = require('../services/price-service/src/app');
 const volume = require('../services/volume-service/src/app');
-const view = require('../services/stock-view/src/app');
+const facade = require('../services/stock-facade/src/app');
 
 const listen = (app) =>
   new Promise((resolve) => {
@@ -27,7 +27,7 @@ test('end to end: UI -> volume -> price, then failure handling', async (t) => {
     priceClientOptions: { timeoutMs: 200, retries: 1, baseDelayMs: 5, resetTimeoutMs: 300, volumeThreshold: 2 },
   });
   const vs = await listen(v.app);
-  const ui = view.createApp({ volumeServiceUrl: vs.url, priceServiceUrl: ps.url });
+  const ui = facade.createApp({ volumeServiceUrl: vs.url, priceServiceUrl: ps.url });
   const us = await listen(ui.app);
   t.after(() => [ps, vs, us].forEach((s) => s.server.close()));
 

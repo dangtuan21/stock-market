@@ -9,7 +9,7 @@
   "scripts": {
     "start:price": "npm start -w price-service",
     "start:volume": "npm start -w volume-service",
-    "start:view": "npm start -w stock-view",
+    "start:view": "npm start -w stock-facade",
     "dev": "node scripts/dev.js",
     "test": "node --test test/*.test.js"
   },

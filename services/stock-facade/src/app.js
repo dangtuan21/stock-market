@@ -5,7 +5,7 @@ const { createLogger, requestJson, requestLogger } = require('@stock-market/shar
 
 /**
  * The UI. Serves a static page and a thin backend-for-frontend (/api/*).
- * The browser talks only to stock-view; stock-view calls volume-service,
+ * The browser talks only to stock-facade; stock-facade calls volume-service,
  * which calls price-service. The trace starts here.
  */
 function createApp({
@@ -13,7 +13,7 @@ function createApp({
   priceServiceUrl = process.env.PRICE_SERVICE_URL || 'http://localhost:3002',
   jaegerUiUrl = process.env.JAEGER_UI_URL || 'http://localhost:16686',
 } = {}) {
-  const logger = createLogger('stock-view');
+  const logger = createLogger('stock-facade');
   const app = express();
   app.use(express.json());
   app.use(requestLogger(logger));

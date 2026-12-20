@@ -7,7 +7,7 @@ A small Node.js microservices demo built to show three things clearly:
 3. **Resiliency**: timeout, retry with backoff, circuit breaker, stale-cache fallback, and a chaos switch to break things on purpose
 
 ```
- browser ──► stock-view :3000 ──► volume-service :3001 ──► price-service :3002
+ browser ──► stock-facade :3000 ──► volume-service :3001 ──► price-service :3002
                  (UI + BFF)        stocks.txt (info, volume)     prices.txt (price)
                                    price-cache.txt (fallback)
 
@@ -16,7 +16,7 @@ A small Node.js microservices demo built to show three things clearly:
 
 | Service | Port | What it does | "Database" |
 |---|---|---|---|
-| **stock-view** | 3000 | Serves the web page. Its `/api/*` routes call volume-service (and price-service's chaos switch for the demo). | none |
+| **stock-facade** | 3000 | Serves the web page. Its `/api/*` routes call volume-service (and price-service's chaos switch for the demo). | none |
 | **volume-service** | 3001 | `GET /stocks?symbols=AAPL,MSFT`: reads company info and volume, makes **one batched call** to price-service, merges and returns. | `data/stocks.txt`, `price-cache.txt` |
 | **price-service** | 3002 | `GET /prices?symbols=...`: returns prices with a ±1% jitter so they move. `POST /chaos` injects latency/errors. | `data/prices.txt` |
 
@@ -84,8 +84,8 @@ Open http://localhost:3000 and Jaeger side by side. Tick **auto-refresh every 2s
 **1. Happy path.** The table shows volume (from volume-service) and live prices (from price-service). The status line shows `prices: live` and `circuit: CLOSED`. Click the **trace ↗** link: Jaeger shows one trace with three services:
 
 ```
-stock-view      GET /api/stocks
-└─ stock-view     GET  (client call)
+stock-facade      GET /api/stocks
+└─ stock-facade   GET  (client call)
    └─ volume-service GET /stocks
       └─ volume-service GET  (client call)
          └─ price-service  GET /prices
@@ -118,7 +118,7 @@ You'll see the same request logged by all three services.
 **The flow**
 
 ```
-Browser → stock-view :3000  /api/stocks
+Browser → stock-facade :3000  /api/stocks
         → volume-service :3001  GET /stocks?symbols=AAPL,MSFT
             1. reads stocks.txt (name, sector, volume)
             2. → price-service :3002  GET /prices?symbols=AAPL,MSFT
@@ -182,7 +182,7 @@ shared/                    code used by all services (npm workspace)
 services/
   price-service/           src/app.js, data/prices.txt
   volume-service/          src/app.js, src/priceClient.js, data/stocks.txt
-  stock-view/              src/app.js, public/ (vanilla HTML/CSS/JS)
+  stock-facade/            src/app.js, public/ (vanilla HTML/CSS/JS)
 test/                      node:test unit + end-to-end tests
 scripts/dev.js             run all services locally
 Dockerfile                 one image recipe, pick the service with --build-arg SERVICE=...

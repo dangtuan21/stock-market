@@ -39,11 +39,11 @@ services:
     depends_on:
       price-service: { condition: service_healthy }
 
-  stock-view:
-    build: { context: ., args: { SERVICE: stock-view } }
+  stock-facade:
+    build: { context: ., args: { SERVICE: stock-facade } }
     environment:
       PORT: 3000
-      OTEL_SERVICE_NAME: stock-view
+      OTEL_SERVICE_NAME: stock-facade
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       VOLUME_SERVICE_URL: http://volume-service:3001
       PRICE_SERVICE_URL: http://price-service:3002
