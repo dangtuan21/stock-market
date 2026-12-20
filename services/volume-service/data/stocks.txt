@@ -1,0 +1,13 @@
+# volume-service "database": company info and daily traded volume.
+symbol|name|sector|volume
+AAPL|Apple Inc.|Technology|51234000
+MSFT|Microsoft Corp.|Technology|20871000
+GOOGL|Alphabet Inc.|Communication Services|24519000
+AMZN|Amazon.com Inc.|Consumer Discretionary|38770000
+NVDA|NVIDIA Corp.|Technology|245610000
+META|Meta Platforms Inc.|Communication Services|11893000
+TSLA|Tesla Inc.|Consumer Discretionary|98432000
+NFLX|Netflix Inc.|Communication Services|3120000
+JPM|JPMorgan Chase & Co.|Financials|8954000
+V|Visa Inc.|Financials|6431000
+IBM|IBM Corp.|Technology|4210000

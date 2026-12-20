@@ -1,0 +1,4 @@
+node_modules/
+*.log
+.env
+services/volume-service/data/price-cache.txt

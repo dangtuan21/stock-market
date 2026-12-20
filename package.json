@@ -1,0 +1,19 @@
+{
+  "name": "stock-market",
+  "private": true,
+  "description": "A small Node microservices demo: service-to-service calls, distributed tracing and resiliency.",
+  "workspaces": [
+    "shared",
+    "services/*"
+  ],
+  "scripts": {
+    "start:price": "npm start -w price-service",
+    "start:volume": "npm start -w volume-service",
+    "start:view": "npm start -w stock-view",
+    "dev": "node scripts/dev.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

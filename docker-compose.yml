@@ -1,0 +1,58 @@
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "16686:16686" # Jaeger UI
+      - "4318:4318"   # OTLP/HTTP (traces in)
+
+  price-service:
+    build: { context: ., args: { SERVICE: price-service } }
+    environment:
+      PORT: 3002
+      OTEL_SERVICE_NAME: price-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    ports: ["3002:3002"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3002/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    depends_on: [jaeger]
+
+  volume-service:
+    build: { context: ., args: { SERVICE: volume-service } }
+    environment:
+      PORT: 3001
+      OTEL_SERVICE_NAME: volume-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      PRICE_SERVICE_URL: http://price-service:3002
+      PRICE_TIMEOUT_MS: 800
+      PRICE_RETRIES: 2
+      BREAKER_RESET_MS: 10000
+      PRICE_CACHE_FILE: /tmp/price-cache.txt
+    ports: ["3001:3001"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    depends_on:
+      price-service: { condition: service_healthy }
+
+  stock-view:
+    build: { context: ., args: { SERVICE: stock-view } }
+    environment:
+      PORT: 3000
+      OTEL_SERVICE_NAME: stock-view
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      VOLUME_SERVICE_URL: http://volume-service:3001
+      PRICE_SERVICE_URL: http://price-service:3002
+      JAEGER_UI_URL: http://localhost:16686
+    ports: ["3000:3000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    depends_on:
+      volume-service: { condition: service_healthy }

@@ -1,0 +1,12 @@
+# price-service "database": base price per symbol. The service adds a small random jitter on every read.
+symbol|price|currency
+AAPL|227.50|USD
+MSFT|441.20|USD
+GOOGL|176.80|USD
+AMZN|201.35|USD
+NVDA|134.90|USD
+META|589.10|USD
+TSLA|352.60|USD
+NFLX|897.40|USD
+JPM|238.15|USD
+V|312.75|USD

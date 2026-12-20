@@ -1,0 +1,13 @@
+{
+  "name": "price-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@stock-market/shared": "1.0.0",
+    "express": "^5.1.0"
+  }
+}
