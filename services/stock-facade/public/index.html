@@ -36,6 +36,18 @@
     </section>
 
     <section class="card">
+      <h2>Upload tickers</h2>
+      <p class="muted">A CSV with the header <code>symbol,name,sector,volume</code>. The upload returns at once with a job id; the file is checked and imported in the background, and the result is emailed to you (see the <a id="mailLink" href="http://localhost:8025" target="_blank" rel="noopener">mail inbox</a>).</p>
+      <form id="upload">
+        <input type="file" id="file" accept=".csv,text/csv,text/plain" required />
+        <input type="email" id="email" placeholder="you@example.com (optional)" />
+        <button type="submit">Upload</button>
+      </form>
+      <div id="uploadStatus" class="status"></div>
+      <ul id="uploadErrors" class="errors"></ul>
+    </section>
+
+    <section class="card">
       <h2>Circuit breaker</h2>
       <p class="muted">volume-service's breaker around its calls to price-service. Stop price-service (<code>docker compose stop price-service</code>) with auto-refresh on, and watch prices turn stale and the circuit open. Start it again and the circuit closes.</p>
       <pre id="circuit" class="circuit"></pre>

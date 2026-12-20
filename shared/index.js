@@ -5,4 +5,6 @@ module.exports = {
   ...require('./resilience'),
   ...require('./httpClient'),
   ...require('./middleware'),
+  ...require('./breaker'),
+  ...require('./lock'),
 };

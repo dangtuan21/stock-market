@@ -89,7 +89,61 @@ $('auto').addEventListener('change', (e) => {
   timer = e.target.checked ? setInterval(loadStocks, 2000) : null;
 });
 
+// ---- Async upload: POST returns 202 + jobId, then poll the job until it is done ----
+
+let pollTimer = null;
+
+$('upload').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = $('file').files[0];
+  if (!file) return;
+  clearTimeout(pollTimer);
+  $('uploadErrors').replaceChildren();
+  $('uploadStatus').replaceChildren(el('span', {}, `Uploading ${file.name}…`));
+
+  const qs = new URLSearchParams({ email: $('email').value.trim(), filename: file.name });
+  try {
+    const res = await fetch(`/api/uploads?${qs}`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: file });
+    const body = await res.json();
+    if (res.status !== 202) throw new Error(body.upstream?.error || body.error || `HTTP ${res.status}`);
+    pollJob(body.jobId);
+  } catch (err) {
+    $('uploadStatus').replaceChildren(badge('upload failed', 'bad'), el('span', {}, err.message));
+  }
+});
+
+async function pollJob(jobId) {
+  try {
+    const res = await fetch(`/api/uploads/${encodeURIComponent(jobId)}`);
+    const job = await res.json();
+    if (!res.ok) throw new Error(job.upstream?.error || job.error || `HTTP ${res.status}`);
+    renderJob(job);
+    if (job.status === 'PENDING' || job.status === 'PROCESSING') pollTimer = setTimeout(() => pollJob(jobId), 1000);
+    else loadStocks();
+  } catch (err) {
+    // The job keeps running on the server; keep asking.
+    $('uploadStatus').replaceChildren(badge('status unavailable', 'warn'), el('span', {}, `${err.message}, retrying…`));
+    pollTimer = setTimeout(() => pollJob(jobId), 3000);
+  }
+}
+
+function renderJob(job) {
+  const kind = { OK: 'ok', FAIL: 'bad' }[job.status] || 'warn';
+  const parts = [badge(job.status, kind), el('span', {}, job.filename), el('span', { class: 'muted' }, job.message)];
+  if (job.status === 'PROCESSING' && job.totalRows) {
+    const bar = el('progress', { max: job.totalRows, value: job.processedRows });
+    parts.push(bar, el('span', { class: 'muted' }, `${job.processedRows}/${job.totalRows} rows`));
+  }
+  if (job.email) parts.push(el('span', { class: 'muted' }, `email: ${job.emailStatus.toLowerCase()}`));
+  parts.push(el('span', { class: 'muted' }, `job ${job.jobId.slice(0, 8)}…`));
+  $('uploadStatus').replaceChildren(...parts);
+  $('uploadErrors').replaceChildren(...(job.errors || []).slice(0, 20).map((e) => el('li', {}, e.line ? `line ${e.line}: ${e.message}` : e.message)));
+}
+
 fetch('/api/config')
   .then((r) => r.json())
-  .then((cfg) => { jaegerUiUrl = cfg.jaegerUiUrl; })
+  .then((cfg) => {
+    jaegerUiUrl = cfg.jaegerUiUrl;
+    $('mailLink').href = cfg.mailUiUrl;
+  })
   .finally(loadStocks);

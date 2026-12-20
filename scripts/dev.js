@@ -1,7 +1,7 @@
 'use strict';
 // Run all three services locally without Docker: `npm run dev`.
 // Tracing exports to http://localhost:4318; start Jaeger with
-//   docker compose up jaeger
+//   docker compose up -d jaeger mailpit
 // or set OTEL_SDK_DISABLED=true to run without it.
 const { spawn } = require('node:child_process');
 const path = require('node:path');
@@ -9,6 +9,7 @@ const path = require('node:path');
 const services = [
   { name: 'price-service', color: 35 },
   { name: 'volume-service', color: 36 },
+  { name: 'file-service', color: 32 },
   { name: 'stock-facade', color: 33 },
 ];
 

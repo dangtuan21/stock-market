@@ -5,6 +5,14 @@ services:
       - "16686:16686" # Jaeger UI
       - "4318:4318"   # OTLP/HTTP (traces in)
 
+  # Fake mail server: catches every email file-service sends and shows it in a
+  # web inbox at http://localhost:8025. Nothing is delivered for real.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "8025:8025" # web inbox
+      - "1025:1025" # SMTP
+
   price-service:
     build: { context: ., args: { SERVICE: price-service } }
     environment:
@@ -26,6 +34,7 @@ services:
       OTEL_SERVICE_NAME: volume-service
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       PRICE_SERVICE_URL: http://price-service:3002
+      FILE_SERVICE_URL: http://file-service:3003
       PRICE_TIMEOUT_MS: 800
       PRICE_RETRIES: 2
       BREAKER_RESET_MS: 10000
@@ -39,6 +48,28 @@ services:
     depends_on:
       price-service: { condition: service_healthy }
 
+  file-service:
+    build: { context: ., args: { SERVICE: file-service } }
+    environment:
+      PORT: 3003
+      OTEL_SERVICE_NAME: file-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      VOLUME_SERVICE_URL: http://volume-service:3001
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      # Slows processing down on purpose (per row) so you can watch PENDING ->
+      # PROCESSING -> OK. Set to 0 for full speed.
+      PROCESS_ROW_DELAY_MS: 300
+    ports: ["3003:3003"]
+    volumes:
+      - file-data:/app/services/file-service/data # jobs.txt + uploads survive restarts and rebuilds
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3003/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    depends_on: [jaeger, mailpit]
+
   stock-facade:
     build: { context: ., args: { SERVICE: stock-facade } }
     environment:
@@ -47,6 +78,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       VOLUME_SERVICE_URL: http://volume-service:3001
       JAEGER_UI_URL: http://localhost:16686
+      MAIL_UI_URL: http://localhost:8025
     ports: ["3000:3000"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
@@ -55,3 +87,6 @@ services:
       retries: 5
     depends_on:
       volume-service: { condition: service_healthy }
+
+volumes:
+  file-data:

@@ -25,3 +25,5 @@ tr.stale td { background:var(--warn-bg); }
 .status a { color:var(--accent); }
 .circuit { background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px; font-size:12px; overflow:auto; margin:12px 0 0; }
 code { background:#f1f5f9; padding:1px 5px; border-radius:4px; font-size:12px; }
+.errors { margin:8px 0 0; padding-left:20px; color:var(--bad); font-size:13px; }
+progress { width:160px; }

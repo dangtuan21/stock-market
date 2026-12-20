@@ -2,3 +2,6 @@ node_modules/
 *.log
 .env
 services/volume-service/data/price-cache.txt
+services/file-service/data/jobs.txt
+services/file-service/data/uploads/*
+!services/file-service/data/uploads/.gitkeep

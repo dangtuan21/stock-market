@@ -2,7 +2,7 @@
 
 A small Node.js microservices demo built to show three things clearly:
 
-1. **Service-to-service communication**: synchronous REST calls between services
+1. **Service-to-service communication**: synchronous REST calls between services, plus an **asynchronous** file upload (202 Accepted, background job, email when done)
 2. **Transaction tracing**: one trace across all services in Jaeger, plus trace ids in every log line
 3. **Resiliency**: timeout, retry with backoff, circuit breaker, and stale-cache fallback, demonstrated by stopping or pausing price-service
 
@@ -10,8 +10,12 @@ A small Node.js microservices demo built to show three things clearly:
  browser ──► stock-facade :3000 ──► volume-service :3001 ──► price-service :3002
                  (UI + BFF)        stocks.txt (info, volume)     prices.txt (price)
                                    price-cache.txt (fallback)
+                                          │  ▲
+                              upload      ▼  │ import valid rows
+                                     file-service :3003 ──SMTP──► Mailpit :1025 (inbox UI on :8025)
+                                     jobs.txt, uploads/
 
- all three ──OTLP/HTTP──► Jaeger :4318   (UI on :16686)
+ all services ──OTLP/HTTP──► Jaeger :4318   (UI on :16686)
 ```
 
 | Service | Port | What it does | "Database" |
@@ -19,6 +23,7 @@ A small Node.js microservices demo built to show three things clearly:
 | **stock-facade** | 3000 | Serves the web page. Its `/api/*` routes call volume-service. | none |
 | **volume-service** | 3001 | `GET /stocks?symbols=AAPL,MSFT`: reads company info and volume, makes **one batched call** to price-service, merges and returns. | `data/stocks.txt`, `price-cache.txt` |
 | **price-service** | 3002 | `GET /prices?symbols=...`: returns prices with a ±1% jitter so they move. | `data/prices.txt` |
+| **file-service** | 3003 | Accepts ticker CSV uploads as background jobs, validates them, sends valid rows to volume-service, emails the result. | `data/jobs.txt`, `data/uploads/` |
 
 Each service owns its own text file. Files are pipe-delimited with a header row; `#` lines are comments. Edit them freely: they are re-read on every request.
 
@@ -32,6 +37,7 @@ docker compose up --build
 
 - App: http://localhost:3000
 - Jaeger: http://localhost:16686
+- Mail inbox (Mailpit): http://localhost:8025
 
 ### Without Docker
 
@@ -39,11 +45,11 @@ Requires Node 20+.
 
 ```bash
 npm install
-docker compose up -d jaeger
+docker compose up -d jaeger mailpit
 npm run dev
 ```
 
-`docker compose up -d jaeger` is optional and gives you traces. `npm run dev` starts all three services with prefixed logs.
+`docker compose up -d jaeger mailpit` is optional and gives you traces and the mail inbox. `npm run dev` starts all four services with prefixed logs.
 
 No Jaeger? Run `OTEL_SDK_DISABLED=true npm run dev` to turn tracing off.
 
@@ -53,7 +59,7 @@ No Jaeger? Run `OTEL_SDK_DISABLED=true npm run dev` to turn tracing off.
 npm test
 ```
 
-Unit tests for the retry logic and the text-file DB, plus an end-to-end test that starts all three services in-process and checks the happy path, fallback, the breaker opening on failures and on timeouts, and recovery.
+Unit tests for the retry logic, the text-file DB and CSV validation, plus end-to-end tests that start the services in-process. They cover the price path (happy path, fallback, the breaker opening on failures and on timeouts, recovery) and the upload path (OK, FAIL with line numbers, idempotent retries, email retries, restart recovery, file-service down).
 
 ## Try it with curl
 
@@ -161,6 +167,82 @@ Browser → stock-facade :3000  /api/stocks
 - **gRPC** gives typed contracts and is faster.
 - **Async messaging** with Kafka or RabbitMQ: price-service would publish price updates, and volume-service would keep its own copy, so a read never depends on price-service being up.
 
+### Service-to-service communication: asynchronous upload
+
+Some work takes too long for a request to wait on: importing a big ticker file might take 10 minutes. So the upload is **asynchronous**: the request only hands the file over and gets a receipt (a job id) back at once. The work happens later, in the background, and the user is told the result by email.
+
+**The flow**
+
+```
+Browser → stock-facade   POST /api/uploads?email=...&filename=...   (body: CSV)
+        → volume-service POST /uploads
+        → file-service   POST /jobs
+              1. saves the file to data/uploads/<jobId>.csv
+              2. adds a PENDING row to jobs.txt
+        ← 202 Accepted { jobId }   (back up the chain in milliseconds)
+
+        ... later, inside file-service, the background worker ...
+              3. picks the job from jobs.txt, sets PROCESSING, updates progress
+              4. validates every row (all or nothing)
+              5. valid   → POST volume-service /stocks/import → stocks.txt → OK
+                 invalid → errors with line numbers saved, nothing imported → FAIL
+              6. emails the result (OK or FAIL + errors) via SMTP
+
+Browser polls  GET /api/uploads/<jobId>  → volume-service → file-service
+        ← { status: PENDING | PROCESSING | OK | FAIL, processedRows, totalRows, errors }
+```
+
+**No message broker.** `jobs.txt` *is* the queue. The worker polls it every second, and because it's on disk, nothing is lost on restart: a job that was `PROCESSING` when file-service stopped is set back to `PENDING` and runs again from the start (safe, because validation is all or nothing and nothing is written until the end). Real systems would use RabbitMQ, SQS or Kafka for this; the pattern (accept, queue, process, notify) is the same.
+
+**The file format** (CSV, header required, see `samples/`):
+
+```
+symbol,name,sector,volume
+AMD,Advanced Micro Devices Inc.,Technology,41250000
+"BRK.B","Berkshire Hathaway Inc., Class B",Financials,3540000
+```
+
+Rules: symbol 1-10 letters, digits, `.` or `-` (starting with a letter, no duplicates in the file); name and sector required; volume a whole number ≥ 0; no `|` anywhere. Existing symbols are updated, new ones added. One bad row fails the whole file, and every error is reported with its line number.
+
+**In the code**
+
+- `services/file-service/src/app.js`: `POST /jobs` saves the file and the job, answers `202` with a `Location` header. `GET /jobs/:jobId` returns status, progress and errors.
+- `services/file-service/src/worker.js`: the background worker. Each loop it first sends any pending result email, then processes the oldest `PENDING` job.
+- `services/file-service/src/csv.js`: CSV parsing (quoted fields supported) and row validation.
+- `services/file-service/src/jobStore.js`: `jobs.txt` read/write behind a lock, since text files have no transactions.
+- `services/file-service/src/mailer.js`: the email, sent with nodemailer.
+- volume-service still **owns** `stocks.txt`: file-service never writes it directly, it calls `POST /stocks/import`.
+
+**Resiliency on the new calls**
+
+- volume-service → file-service and file-service → volume-service both use the same timeout, retry with backoff, and circuit breaker as the price calls (`shared/breaker.js`). If file-service is down, an upload gets a clear `503` instead of hanging.
+- **Retries can't create duplicate jobs.** volume-service sends an `Idempotency-Key` header and reuses it on every retry; file-service returns the existing job if it has seen that key.
+- **Email is sent once per job.** The job's `emailStatus` (`PENDING`, `SENT`, `FAILED`, `SKIPPED`) works as an outbox: after a restart, only jobs still `PENDING` are emailed. Each email also has a fixed `Message-ID` of `<jobId@stock-market.local>`, so a duplicate could be dropped by the mail system.
+- **Email failures never change the result.** Sending is retried 3 times with backoff; if it still fails, `emailStatus` becomes `FAILED` but the job stays `OK` or `FAIL`, and the user can still see it by polling.
+
+**Tracing** follows the job into the background: file-service stores the upload request's `traceparent` with the job, and the worker continues that trace. In Jaeger, one trace shows the upload request (about 100 ms), then `upload.process` (the background work), the `POST /stocks/import` call to volume-service, and `email.send`, even though they happen seconds or minutes after the 202 was returned.
+
+**Try it**
+
+In the UI, use **Upload tickers**: pick `samples/tickers-ok.csv` or `samples/tickers-bad.csv`, enter any email address and watch the status go `PENDING` → `PROCESSING` (with a progress bar) → `OK` or `FAIL`. Then open the inbox at http://localhost:8025. Mailpit catches every email; nothing is really sent.
+
+From the command line:
+
+```bash
+curl -i -X POST "localhost:3001/uploads?email=me@example.com&filename=tickers-ok.csv" --data-binary @samples/tickers-ok.csv
+```
+
+Copy the `jobId` from the response and poll it:
+
+```bash
+J=PASTE_JOB_ID_HERE
+curl "localhost:3001/uploads/$J"
+```
+
+To see recovery, restart file-service while a job is `PROCESSING` (`docker compose restart file-service`). The job starts over and finishes, and you still get exactly one email.
+
+Processing is slowed down on purpose (`PROCESS_ROW_DELAY_MS: 300` in `docker-compose.yml`, so the 30-row sample takes about 9 seconds). Set it to `0` for full speed.
+
 ### Transaction tracing
 
 **Trace vs span**
@@ -257,6 +339,52 @@ Implemented in `services/volume-service/src/priceClient.js`, in layers:
 
 Bad input never takes the system down: unknown symbols are reported in `missing`, and a 4xx from price-service is not counted against its health.
 
+**How the layers work together**
+
+Here is what happens to one request for `/stocks?symbols=AAPL` in each situation. All of this logic sits in volume-service, around its call to price-service.
+
+1. **Healthy.** volume-service calls price-service and gets a price in a few milliseconds. It saves the price to its cache, and the response has `stale: false` and `priceSource: "live"`. The breaker stays **CLOSED**.
+2. **price-service is slow or hung** (`docker compose pause price-service`).
+   - Attempt 1 gets no response, and the **timeout** aborts it at 800 ms.
+   - **Retry:** it waits a random 0–100 ms and tries again, which times out too. It waits 0–200 ms and tries a third time, which also times out.
+   - All 3 attempts failed, so the **fallback** returns the cached AAPL price with `stale: true` and `priceSource: "cache"`. The user still gets data, about 2.5 s later.
+   - The **breaker** counts the whole call as one failure.
+3. **Failures pile up.** Once at least 3 calls have been made in the last 10 s and 50% or more of them failed, the breaker trips to **OPEN**. From then on volume-service **doesn't call price-service at all** and answers straight from the cache in about 5 ms. That protects both sides: users aren't stuck waiting 2.5 s, and a struggling price-service isn't flooded with requests.
+4. **Recovery** (`docker compose unpause price-service`). After 10 s the breaker goes **HALF_OPEN** and lets one trial call through.
+   - If the trial succeeds, the breaker goes back to **CLOSED**, live prices return and the cache is refreshed.
+   - If it fails, the breaker goes back to **OPEN** and waits another 10 s.
+
+When price-service is **stopped** instead of paused (`docker compose stop price-service`), each call fails right away instead of hanging, so there is no 800 ms wait. Retries finish quickly, the fallback kicks in, and the breaker opens after a couple of requests.
+
+**In one line:** the timeout stops waiting, retries absorb brief glitches, the breaker stops calling a service that's clearly down, and the fallback keeps users served in the meantime.
+
+**Watch it happen**
+
+Follow volume-service's logs in one terminal:
+
+```bash
+docker compose logs -f volume-service
+```
+
+In a second terminal, pause price-service and call `/stocks` a few times:
+
+```bash
+docker compose pause price-service
+curl "localhost:3001/stocks?symbols=AAPL"
+curl "localhost:3001/stocks?symbols=AAPL"
+curl "localhost:3001/stocks?symbols=AAPL"
+curl localhost:3001/circuit
+```
+
+The logs show `retrying price-service`, then `serving cached prices (fallback)`, then `circuit OPEN`. Now bring it back, wait about 10 seconds, and call it again:
+
+```bash
+docker compose unpause price-service
+curl "localhost:3001/stocks?symbols=AAPL"
+```
+
+The logs show `circuit HALF_OPEN` and then `circuit CLOSED`.
+
 ## Project layout
 
 ```
@@ -267,12 +395,16 @@ shared/                    code used by all services (npm workspace)
   resilience.js            retry with exponential backoff + jitter
   textDb.js                pipe-delimited text file read/write
   middleware.js            request logging, x-trace-id header, span naming
+  breaker.js               retry + circuit breaker wrapper for any call
+  lock.js                  in-process lock for read-modify-write of text files
 services/
   price-service/           src/app.js, data/prices.txt
   volume-service/          src/app.js, src/priceClient.js, data/stocks.txt
   stock-facade/            src/app.js, public/ (vanilla HTML/CSS/JS)
+  file-service/            src/app.js, src/worker.js, src/csv.js, src/jobStore.js, src/mailer.js
+samples/                   tickers-ok.csv and tickers-bad.csv to try the upload
 test/                      node:test unit + end-to-end tests
 scripts/dev.js             run all services locally
 Dockerfile                 one image recipe, pick the service with --build-arg SERVICE=...
-docker-compose.yml         three services + Jaeger
+docker-compose.yml         four services + Jaeger + Mailpit
 ```

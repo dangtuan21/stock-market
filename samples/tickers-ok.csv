@@ -1,0 +1,31 @@
+symbol,name,sector,volume
+AMD,Advanced Micro Devices Inc.,Technology,41250000
+INTC,Intel Corp.,Technology,38900000
+ORCL,Oracle Corp.,Technology,7820000
+CRM,Salesforce Inc.,Technology,5310000
+ADBE,Adobe Inc.,Technology,2980000
+QCOM,Qualcomm Inc.,Technology,6540000
+AVGO,Broadcom Inc.,Technology,21870000
+KO,Coca-Cola Co.,Consumer Staples,12450000
+PEP,PepsiCo Inc.,Consumer Staples,5120000
+WMT,Walmart Inc.,Consumer Staples,14320000
+COST,Costco Wholesale Corp.,Consumer Staples,1980000
+PG,Procter & Gamble Co.,Consumer Staples,6870000
+JNJ,Johnson & Johnson,Health Care,7210000
+PFE,Pfizer Inc.,Health Care,31540000
+UNH,UnitedHealth Group Inc.,Health Care,3870000
+MRK,Merck & Co. Inc.,Health Care,9650000
+BAC,Bank of America Corp.,Financials,36120000
+GS,Goldman Sachs Group Inc.,Financials,2140000
+MS,Morgan Stanley,Financials,6380000
+XOM,Exxon Mobil Corp.,Energy,15230000
+CVX,Chevron Corp.,Energy,7940000
+DIS,Walt Disney Co.,Communication Services,9120000
+T,AT&T Inc.,Communication Services,33870000
+BA,Boeing Co.,Industrials,8760000
+CAT,Caterpillar Inc.,Industrials,2650000
+"BRK.B","Berkshire Hathaway Inc., Class B",Financials,3540000
+NKE,Nike Inc.,Consumer Discretionary,10230000
+MCD,McDonald's Corp.,Consumer Discretionary,3310000
+SBUX,Starbucks Corp.,Consumer Discretionary,8090000
+AAPL,Apple Inc.,Technology,52310000
